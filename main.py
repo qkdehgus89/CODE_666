@@ -13149,7 +13149,7 @@ def blacklist_entries_text(arg=""):
     SELECT id, nickname, gender, age, age_key, region, section, reason, created_at
     FROM blacklist_entries
     {where}
-    ORDER BY age_key ASC, normalized_name ASC, id ASC
+    ORDER BY id ASC
     LIMIT 80
     """, params)
     rows = cur.fetchall()
@@ -13174,7 +13174,8 @@ def blacklist_entries_text(arg=""):
     ]
     for row in rows:
         lines += [
-            f"#{row['id']} {row['gender'] or '-'} / {row['nickname']} / {row['age'] or row['age_key']} / {row['region'] or '-'}",
+            f"#{int(row['id']):03d} {row['gender'] or '-'} / {row['nickname']} / {row['age'] or row['age_key']} / {row['region'] or '-'}",
+            f"등록일: {str(row['created_at'] or '')[:10] or '기록 없음'}",
             f"사유: {row['reason'] or '-'}",
             "",
         ]
@@ -13218,7 +13219,6 @@ def add_blacklist_entry(arg, added_by=""):
             region = excluded.region,
             section = excluded.section,
             reason = excluded.reason,
-            created_at = excluded.created_at,
             is_active = 1
         """, (
             nickname,
@@ -13250,7 +13250,7 @@ def delete_blacklist_entries(arg):
             continue
         if not token.isdigit():
             return "사용법: /블랙 삭제 번호1 번호2 ...\n예시: /블랙 삭제 3 7 12"
-        numbers.append(token)
+        numbers.append(int(token))
     if not numbers:
         return "사용법: /블랙 삭제 번호1 번호2 ...\n예시: /블랙 삭제 3 7 12"
 
@@ -13284,9 +13284,9 @@ def delete_blacklist_entries(arg):
         return "삭제할 블랙리스트 항목을 찾지 못했어요."
 
     lines = ["✅ 블랙리스트 삭제 완료", ""]
-    lines.extend([f"- #{row['id']} {row['gender'] or '-'} / {row['nickname']} / {row['age']} / {row['region'] or '-'}" for row in deleted])
+    lines.extend([f"- #{int(row['id']):03d} {row['gender'] or '-'} / {row['nickname']} / {row['age']} / {row['region'] or '-'}" for row in deleted])
     if missing:
-        lines += ["", "찾지 못한 번호", ", ".join(f"#{number}" for number in missing)]
+        lines += ["", "찾지 못한 번호", ", ".join(f"#{int(number):03d}" for number in missing)]
     return "\n".join(lines)
 
 
