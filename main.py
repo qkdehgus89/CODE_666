@@ -2185,6 +2185,52 @@ def public_asset_url(path):
     return base.rstrip("/") + "/" + str(path or "").lstrip("/")
 
 
+def reply_invitation_mentions(event, source_id):
+    if getattr(event.source, "type", "") != "group":
+        reply(event.reply_token, "그룹방에서 /초대 를 입력해 주세요.")
+        return
+    conn = db()
+    try:
+        candidates = conn.execute("""
+            SELECT user_id FROM users
+            WHERE COALESCE(is_active, 1) = 1
+              AND user_id LIKE 'U%'
+        """).fetchall()
+    finally:
+        conn.close()
+
+    from linebot.v3.messaging import TextMessageV2
+    targets = []
+    with ApiClient(config) as client:
+        api = MessagingApi(client)
+        for row in candidates:
+            try:
+                profile = check_line_member_profile(api, source_id, row["user_id"])
+                name = unicodedata.normalize("NFKC", profile.display_name or "")
+                roles = [part.strip().casefold() for part in name.split("/")]
+                if any(re.search(r"\b(admin|viewer)\b", role) for role in roles):
+                    targets.append(row["user_id"])
+            except Exception as e:
+                if str(getattr(e, "status", "")) != "404":
+                    log_error("INVITATION_MENTION_PROFILE_ERROR", e)
+        if not targets:
+            reply(event.reply_token, "이 방에서 호출할 Admin·Viewer를 찾지 못했어요.")
+            return
+        messages = []
+        for offset in range(0, min(len(targets), 100), 20):
+            batch = targets[offset:offset + 20]
+            substitution = {
+                f"member{i}": {"type": "mention", "mentionee": {"type": "user", "userId": uid}}
+                for i, uid in enumerate(batch)
+            }
+            messages.append(TextMessageV2.from_dict({
+                "type": "textV2",
+                "text": "📣 초대 확인 부탁드려요!\n" + " ".join("{" + key + "}" for key in substitution),
+                "substitution": substitution,
+            }))
+        api.reply_message(ReplyMessageRequest(reply_token=event.reply_token, messages=messages))
+
+
 def reply_image(reply_token, image_path):
     image_url = public_asset_url(image_path)
     with ApiClient(config) as client:
@@ -16090,6 +16136,14 @@ def handle(event):
     raw_text = event.message.text or ""
     text = simplified_command_text(raw_text.strip())
     neutral_meat_odds = raw_text == "/주사위 "
+
+    if text == "/초대":
+        try:
+            reply_invitation_mentions(event, source_id)
+        except Exception as e:
+            log_error("INVITATION_MENTION_ERROR", e)
+            reply(event.reply_token, "멘션을 보내지 못했어요. 잠시 후 다시 시도해 주세요.")
+        return
 
     if is_unreleased_play_command(text) and not is_operator_room(source_id):
         reply(event.reply_token, "추후 공개됩니다")
