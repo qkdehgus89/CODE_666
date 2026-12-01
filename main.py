@@ -15377,7 +15377,43 @@ def code666_birth_sort_key(row):
     return (sort_year, name)
 
 
-def code666_member_list_text():
+def region_members_text(keyword=""):
+    groups = code666_member_list_text(return_groups=True)
+    regions = {}
+    seen = set()
+    aliases = {'경광': '경기광주', '경기 광주': '경기광주', '전광': '전라광주', '전라 광주': '전라광주'}
+    for group in ('male', 'female', 'nomicl', 'out', 'unknown'):
+        for row in groups.get(group, []):
+            name, birth, region = code666_member_display_parts(row)
+            identity = row_value(row, 'user_id') or (name, birth)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            region = str(region or '').strip()
+            region = re.split(r'\s*(?:•|//|\(|초대|동반)', region, maxsplit=1)[0].strip()
+            region = aliases.get(region, region)
+            if region in ('', '-', '모름', '미입력'):
+                region = '지역 미확인'
+            regions.setdefault(region, []).append((row, name, birth))
+    keyword = str(keyword or '').strip()
+    keyword = aliases.get(keyword, keyword)
+    selected = {region: members for region, members in regions.items()
+                if not keyword or keyword.replace(' ', '') in region.replace(' ', '')}
+    if not selected:
+        return '해당 지역의 인원을 찾지 못했어요. /지역 으로 전체 목록을 확인해 주세요.'
+    count = sum(len(members) for members in selected.values())
+    lines = ['📍 지역별 멤버', f'총 {count}명 · {len(selected)}개 지역', '']
+    for region in sorted(selected, key=lambda value: (value == '지역 미확인', value)):
+        members = selected[region]
+        lines.append(f'📌 {region} ({len(members)}명)')
+        for row, name, birth in sorted(members, key=lambda item: code666_birth_sort_key(item[0])):
+            lines.append(f'{name} • {birth}')
+        lines.append('')
+    lines.append('지역 검색: /지역 전주')
+    return '\n'.join(lines)
+
+
+def code666_member_list_text(return_groups=False):
     cleanup_code666_join_form_profiles()
     cleanup_code666_blank_region_duplicates()
     sync_current_user_micl_markers_to_genealogy()
@@ -15494,6 +15530,9 @@ def code666_member_list_text():
 
     for key in list(groups.keys()):
         groups[key] = dedupe_code666_rows(groups[key])
+
+    if return_groups:
+        return groups
 
     def add_section(title, section_rows):
         lines.extend(["", title, ""])
@@ -16527,6 +16566,14 @@ def handle(event):
     raw_text = event.message.text or ""
     text = simplified_command_text(raw_text.strip())
     neutral_meat_odds = raw_text == "/주사위 "
+
+    if text == "/지역" or text.startswith("/지역 "):
+        try:
+            reply_many(event.reply_token, split_text_messages(region_members_text(text.partition(' ')[2])))
+        except Exception as e:
+            log_error('REGION_MEMBERS_ERROR', e)
+            reply(event.reply_token, '지역 목록을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.')
+        return
 
     if text and text.split(maxsplit=1)[0] in ("/방문자", "/방문기록"):
         command, _, keyword = text.partition(" ")

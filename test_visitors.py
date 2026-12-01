@@ -1,5 +1,6 @@
 import ast
 import pathlib
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -7,6 +8,22 @@ from types import SimpleNamespace
 
 
 class VisitorTests(unittest.TestCase):
+    def test_regions_use_roster_and_deduplicate(self):
+        tree = ast.parse(pathlib.Path(__file__).with_name('main.py').read_text(encoding='utf-8'))
+        function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'region_members_text')
+        first = {'user_id': 'U1', 'name': 'One', 'birth': '99', 'region': '경광'}
+        second = {'user_id': 'U2', 'name': 'Two', 'birth': '98', 'region': '경기광주'}
+        ns = {'re': re, 'code666_member_list_text': lambda **kwargs: {'male': [first, first], 'female': [second]},
+              'code666_member_display_parts': lambda r: (r['name'], r['birth'], r['region']),
+              'row_value': lambda r, key: r.get(key), 'code666_birth_sort_key': lambda r: r['birth']}
+        exec(compile(ast.Module(body=[function], type_ignores=[]), 'region', 'exec'), ns)
+        result = ns['region_members_text']()
+        self.assertEqual(result.count('One'), 1)
+        self.assertEqual(result.count('Two'), 1)
+        self.assertIn('2명', result)
+        self.assertIn('경기광주', result)
+        self.assertNotIn('One', ns['region_members_text']('전주'))
+
     def test_blacklist_compaction_keeps_links(self):
         tree = ast.parse(pathlib.Path(__file__).with_name('main.py').read_text(encoding='utf-8'))
         function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'compact_blacklist_numbers')
