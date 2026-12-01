@@ -338,6 +338,23 @@ def operator_only_warning():
     return "이 명령어는 운영방에서만 사용할 수 있어요."
 
 
+def can_use_blacklist_commands(source_id, text):
+    command = text.split(maxsplit=1)[0] if text else ""
+    if command not in {"/블랙리스트", "/블랙추가", "/블랙삭제"}:
+        return False
+    if source_id in blacklist_source_ids():
+        return True
+    if not str(source_id or "").startswith("C"):
+        return False
+    try:
+        with ApiClient(config) as client:
+            summary = MessagingApi(client).get_group_summary(source_id, _request_timeout=3)
+        return re.sub(r"\s+", "", summary.group_name or "") == "중앙정보부"
+    except Exception as e:
+        log_error("BLACKLIST_ROOM_ACCESS_ERROR", e)
+        return False
+
+
 def economy_disabled_text():
     return "이 기능은 현재 사용하지 않아요.\n\nCODE_666에서는 코인, 상점, 가챠, 럭키드로우 기능을 제외하고 운영합니다."
 
@@ -16457,7 +16474,7 @@ def handle(event):
 
     # 운영 명령어는 운영방에 있는 누구나 사용할 수 있습니다.
     if is_operator_command(text):
-        if not is_operator_room(source_id):
+        if not is_operator_room(source_id) and not can_use_blacklist_commands(source_id, text):
             reply(event.reply_token, "⛔ 운영방에서만 사용 가능합니다.")
             return
         if not is_enabled_operator_command(text):
