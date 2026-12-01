@@ -2185,6 +2185,11 @@ def public_asset_url(path):
     return base.rstrip("/") + "/" + str(path or "").lstrip("/")
 
 
+def invitation_role_matches(user_name):
+    name = unicodedata.normalize("NFKC", str(user_name or "")).casefold()
+    return "admin" in name or "viewer" in name
+
+
 def reply_invitation_mentions(event, source_id):
     if getattr(event.source, "type", "") != "group":
         reply(event.reply_token, "그룹방에서 /초대 를 입력해 주세요.")
@@ -2192,10 +2197,11 @@ def reply_invitation_mentions(event, source_id):
     conn = db()
     try:
         candidates = conn.execute("""
-            SELECT user_id FROM users
+            SELECT user_id, user_name FROM users
             WHERE COALESCE(is_active, 1) = 1
               AND user_id LIKE 'U%'
         """).fetchall()
+        candidates = [row for row in candidates if invitation_role_matches(row["user_name"])]
     finally:
         conn.close()
 
@@ -2205,10 +2211,8 @@ def reply_invitation_mentions(event, source_id):
         api = MessagingApi(client)
         for row in candidates:
             try:
-                profile = check_line_member_profile(api, source_id, row["user_id"])
-                name = unicodedata.normalize("NFKC", profile.display_name or "")
-                roles = [part.strip().casefold() for part in name.split("/")]
-                if any(re.search(r"\b(admin|viewer)\b", role) for role in roles):
+                profile = api.get_group_member_profile(source_id, row["user_id"], _request_timeout=3)
+                if invitation_role_matches(profile.display_name):
                     targets.append(row["user_id"])
             except Exception as e:
                 if str(getattr(e, "status", "")) != "404":
