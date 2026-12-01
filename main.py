@@ -545,6 +545,181 @@ def log_error(context, error):
         print("BOT_ERROR_LOG_WRITE_ERROR:", repr(e))
 
 
+def init_visitor_db():
+    conn = db()
+    try:
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS visitor_identities (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL UNIQUE,
+            current_name TEXT NOT NULL,
+            first_seen TEXT NOT NULL,
+            last_seen TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS visitor_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            user_name TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            observed_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS visitor_history_user ON visitor_history(user_id, id);
+        """)
+        flag = conn.execute("SELECT value FROM system_flags WHERE key = 'visitor_backfill_v1'").fetchone()
+        if not flag:
+            for row in conn.execute("SELECT user_id, user_name, updated_at FROM users ORDER BY updated_at, user_id").fetchall():
+                stamp = row['updated_at'] or now_str()
+                conn.execute("INSERT OR IGNORE INTO visitor_identities(user_id,current_name,first_seen,last_seen) VALUES(?,?,?,?)",
+                             (row['user_id'], row['user_name'] or '', stamp, stamp))
+            for row in conn.execute("SELECT original_user_id,user_name,deleted_at FROM deleted_users ORDER BY id").fetchall():
+                if not row['original_user_id']:
+                    continue
+                stamp = row['deleted_at'] or now_str()
+                conn.execute("INSERT OR IGNORE INTO visitor_identities(user_id,current_name,first_seen,last_seen) VALUES(?,?,?,?)",
+                             (row['original_user_id'], row['user_name'] or '', stamp, stamp))
+                conn.execute("INSERT INTO visitor_history(user_id,kind,user_name,source_id,observed_at) VALUES(?,'legacy_deleted',?,'',?)",
+                             (row['original_user_id'], row['user_name'] or '', stamp))
+            conn.execute("""
+                INSERT INTO visitor_history(user_id,kind,user_name,source_id,observed_at)
+                SELECT l.user_id, 'legacy_log', COALESCE(l.user_name,''), '', MIN(l.created_at)
+                FROM chat_logs l WHERE l.user_id IS NOT NULL AND l.user_id != ''
+                GROUP BY l.user_id,l.user_name
+            """)
+            conn.execute("""
+                INSERT OR IGNORE INTO visitor_identities(user_id,current_name,first_seen,last_seen)
+                SELECT h.user_id,h.user_name,MIN(h.observed_at),MAX(h.observed_at)
+                FROM visitor_history h GROUP BY h.user_id
+            """)
+            conn.execute("""
+                UPDATE visitor_identities SET first_seen=MIN(first_seen,COALESCE(
+                    (SELECT MIN(observed_at) FROM visitor_history h WHERE h.user_id=visitor_identities.user_id),first_seen))
+            """)
+            conn.execute("""
+                INSERT INTO visitor_history(user_id,kind,user_name,source_id,observed_at)
+                SELECT user_id,'seen',current_name,'',last_seen FROM visitor_identities
+            """)
+            conn.execute("INSERT OR IGNORE INTO system_flags(key,value) VALUES('visitor_backfill_v1','1')")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def track_visitor(user_id, user_name, source_id, kind="seen"):
+    if not user_id:
+        return
+    try:
+        conn = db()
+        try:
+            stamp = now_str()
+            old = conn.execute("SELECT current_name FROM visitor_identities WHERE user_id = ?", (user_id,)).fetchone()
+            name = user_name or (old['current_name'] if old else '')
+            conn.execute("""
+                INSERT INTO visitor_identities(user_id,current_name,first_seen,last_seen) VALUES(?,?,?,?)
+                ON CONFLICT(user_id) DO UPDATE SET current_name=excluded.current_name,last_seen=excluded.last_seen
+            """, (user_id,name,stamp,stamp))
+            if old and old['current_name'] != name:
+                conn.execute("INSERT INTO visitor_history(user_id,kind,user_name,source_id,observed_at) VALUES(?,'rename',?,?,?)",
+                             (user_id,name,source_id,stamp))
+            if not old or kind != 'seen':
+                conn.execute("INSERT INTO visitor_history(user_id,kind,user_name,source_id,observed_at) VALUES(?,?,?,?,?)",
+                             (user_id,kind,name,source_id,stamp))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:
+        log_error("VISITOR_TRACK_ERROR", e)
+
+
+def visitor_lookup_text(keyword, history=False):
+    keyword = str(keyword or '').strip()
+    if not keyword:
+        return "사용법: /방문자 닉네임 또는 CODE-0001\n상세 이력: /방문기록 CODE-0001"
+    conn = db()
+    try:
+        code = re.fullmatch(r"CODE-(\d+)", keyword, re.IGNORECASE)
+        if code:
+            rows = conn.execute("SELECT * FROM visitor_identities WHERE id = ?", (int(code[1]),)).fetchall()
+        else:
+            rows = conn.execute("""
+                SELECT DISTINCT v.* FROM visitor_identities v
+                LEFT JOIN visitor_history h ON h.user_id=v.user_id
+                WHERE instr(v.current_name, ?) > 0 OR instr(h.user_name, ?) > 0
+                ORDER BY v.id LIMIT 21
+            """, (keyword,keyword)).fetchall()
+        if not rows:
+            return "일치하는 방문 기록이 없어요."
+        if len(rows) > 1:
+            return "여러 계정이 검색됐어요. 네임코드로 다시 조회해 주세요.\n\n" + '\n'.join(
+                f"CODE-{r['id']:04d} / {r['current_name']}" for r in rows[:20])
+        row = rows[0]
+        try:
+            with ApiClient(config) as client:
+                api = MessagingApi(client)
+                if COUNT_SOURCE_ID:
+                    profile = check_line_member_profile(api, COUNT_SOURCE_ID, row['user_id'])
+                else:
+                    profile = api.get_profile(row['user_id'], _request_timeout=3)
+            if profile.display_name and profile.display_name != row['current_name']:
+                track_visitor(row['user_id'], profile.display_name, COUNT_SOURCE_ID or '')
+                row = conn.execute('SELECT * FROM visitor_identities WHERE user_id=?', (row['user_id'],)).fetchone()
+        except Exception as e:
+            log_error('VISITOR_PROFILE_REFRESH_ERROR', e)
+        names = conn.execute("SELECT user_name FROM visitor_history WHERE user_id=? ORDER BY observed_at,id", (row['user_id'],)).fetchall()
+        past = list(dict.fromkeys(r['user_name'] for r in names if r['user_name'] and r['user_name'] != row['current_name']))
+        state = conn.execute("SELECT is_active FROM users WHERE user_id=?", (row['user_id'],)).fetchone()
+        deleted = conn.execute("SELECT 1 FROM deleted_users WHERE original_user_id=? LIMIT 1", (row['user_id'],)).fetchone()
+        lines = [f"👤 CODE-{row['id']:04d}", f"현재 닉네임: {row['current_name']}",
+                 "과거 닉네임: " + (' → '.join(past) or '기록 없음'),
+                 f"최초 확인: {row['first_seen']}", f"최근 확인: {row['last_seen']}",
+                 "상태: " + ('활성' if state and state['is_active'] and not deleted else '비활성·삭제')]
+        if history:
+            events = conn.execute("SELECT * FROM visitor_history WHERE user_id=? ORDER BY observed_at DESC,id DESC LIMIT 30", (row['user_id'],)).fetchall()
+            labels = {'seen':'확인','rename':'닉네임 변경','join':'입장','leave':'퇴장','legacy_log':'기존 로그','legacy_deleted':'기존 삭제 기록'}
+            lines += ['', '최근 이력 (최대 30건)'] + [f"{r['observed_at']} / {labels.get(r['kind'],r['kind'])} / {r['user_name']}" for r in events]
+        return '\n'.join(lines)
+    finally:
+        conn.close()
+
+
+def refresh_visitor_names_daily():
+    conn = db()
+    try:
+        key = 'visitor_daily_refresh_' + today()
+        claimed = conn.execute('INSERT OR IGNORE INTO system_flags(key,value) VALUES(?,?)', (key,now_str())).rowcount
+        conn.commit()
+        if not claimed:
+            return
+        rows = conn.execute('SELECT user_id FROM visitor_identities ORDER BY id').fetchall()
+    finally:
+        conn.close()
+    with ApiClient(config) as client:
+        api = MessagingApi(client)
+        for row in rows:
+            try:
+                try:
+                    if not COUNT_SOURCE_ID:
+                        raise ValueError('No main room')
+                    profile = check_line_member_profile(api, COUNT_SOURCE_ID, row['user_id'])
+                except Exception:
+                    profile = api.get_profile(row['user_id'], _request_timeout=5)
+                if profile.display_name:
+                    track_visitor(row['user_id'], profile.display_name, COUNT_SOURCE_ID or '')
+            except Exception as e:
+                log_error('VISITOR_DAILY_PROFILE_ERROR', e)
+
+
+def start_visitor_refresh_scheduler():
+    def run():
+        while True:
+            try:
+                refresh_visitor_names_daily()
+            except Exception as e:
+                log_error('VISITOR_DAILY_REFRESH_ERROR', e)
+            time.sleep(60)
+    threading.Thread(target=run, name='visitor-profile-refresh', daemon=True).start()
+
+
 def init_db():
     conn = db()
     cur = conn.cursor()
@@ -2066,6 +2241,7 @@ def init_db():
 
 
 init_db()
+init_visitor_db()
 
 
 # =========================
@@ -5178,6 +5354,7 @@ def hunmin_allowed_words_text():
 # 유저 / 카운트
 # =========================
 def upsert_user(user_id, user_name, source_id):
+    track_visitor(user_id, user_name, source_id)
     conn = db()
     cur = conn.cursor()
 
@@ -6016,9 +6193,9 @@ def line_profile_not_found_error(error):
 
 def check_line_member_profile(api, source_id, user_id):
     if str(source_id or "").startswith("C"):
-        return api.get_group_member_profile(source_id, user_id)
+        return api.get_group_member_profile(source_id, user_id, _request_timeout=5)
     if str(source_id or "").startswith("R"):
-        return api.get_room_member_profile(source_id, user_id)
+        return api.get_room_member_profile(source_id, user_id, _request_timeout=5)
     raise ValueError("메인방 source_id가 그룹/룸 형식이 아닙니다.")
 
 
@@ -16241,6 +16418,18 @@ def handle(event):
     text = simplified_command_text(raw_text.strip())
     neutral_meat_odds = raw_text == "/주사위 "
 
+    if text and text.split(maxsplit=1)[0] in ("/방문자", "/방문기록"):
+        command, _, keyword = text.partition(" ")
+        if not is_operator_room(source_id) and not can_use_blacklist_commands(source_id, "/블랙리스트"):
+            reply(event.reply_token, "운영방 또는 중앙정보부에서 조회해 주세요.")
+            return
+        try:
+            reply_many(event.reply_token, split_text_messages(visitor_lookup_text(keyword, command == "/방문기록")))
+        except Exception as e:
+            log_error("VISITOR_LOOKUP_ERROR", e)
+            reply(event.reply_token, "방문 기록 조회 중 문제가 생겼어요. 잠시 후 다시 시도해 주세요.")
+        return
+
     if text in ("/초대", "/초대2"):
         try:
             reply_invitation_mentions(event, source_id, escalation=text == "/초대2")
@@ -17888,6 +18077,7 @@ if MemberLeftEvent is not None:
                     if source_id != COUNT_SOURCE_ID:
                         continue
                     user = get_user_by_id(left_user_id)
+                    track_visitor(left_user_id, user['user_name'] if user else '', source_id, 'leave')
                     if user and is_active_known_user(left_user_id):
                         snapshot = snapshot_user_data(left_user_id)
                         conn = db()
@@ -17920,6 +18110,7 @@ if MemberJoinedEvent is not None:
                 joined_user_id = getattr(member, "user_id", None)
 
                 if joined_user_id:
+                    track_visitor(joined_user_id, '', source_id, 'join')
                     deleted_stats = deleted_user_rejoin_stats(joined_user_id)
                     if deleted_stats and int(deleted_stats.get("delete_count") or 0) >= 2:
                         notices.append(repeated_rejoin_notice_text(deleted_stats, source_id))
@@ -17969,6 +18160,8 @@ if MemberJoinedEvent is not None:
         except Exception as e:
             log_error("MEMBER_JOINED_ERROR", e)
 
+
+start_visitor_refresh_scheduler()
 
 # 럭키드로우 자동 정산 스케줄러 시작
 if ECONOMY_FEATURE_ENABLED:
