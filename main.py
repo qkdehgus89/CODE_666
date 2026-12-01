@@ -13324,11 +13324,17 @@ def blacklist_match_warning_text(parsed, profile_name, user_name, source_id, mat
         "",
         "매칭된 블랙리스트",
     ]
-    for row in matches:
+    for row in matches[:1]:
         lines += [
-            f"- {row.get('gender') or '-'} / {row.get('nickname')} / {row.get('age')} / {row.get('region') or '-'}",
+            f"대표 닉네임: {row.get('nickname') or '-'}",
+            f"{row.get('gender') or '-'} / {row.get('age')} / {row.get('region') or '-'}",
             f"  사유: {row.get('reason') or '-'}",
         ]
+    other_names = list(dict.fromkeys(row.get('nickname') for row in matches[1:]
+                                    if row.get('nickname') and row.get('nickname') != matches[0].get('nickname')))
+    if other_names:
+        lines += ["다른 매칭 닉네임: " + ', '.join(other_names),
+                  "※ 다른 매칭은 동일인으로 확정된 정보가 아닙니다."]
     lines += ["", "이름과 나이가 동시에 맞은 경우입니다. 최종 확인 후 조치해 주세요."]
     return "\n".join(lines)
 
@@ -13387,6 +13393,16 @@ def blacklist_entries_text(arg=""):
         SELECT l.blacklist_id,v.id AS visitor_id,v.current_name FROM blacklist_visitor_links l
         JOIN visitor_identities v ON v.user_id=l.user_id
     ''').fetchall()}
+    alias_names = {}
+    for alias in cur.execute('''
+        SELECT l.blacklist_id,h.user_name FROM blacklist_visitor_links l
+        JOIN visitor_history h ON h.user_id=l.user_id
+        ORDER BY h.observed_at,h.id
+    ''').fetchall():
+        name, _ = code666_marker_name_parts(alias['user_name'])
+        name = name or display_nickname(alias['user_name'])
+        if name and name not in alias_names.setdefault(alias['blacklist_id'], []):
+            alias_names[alias['blacklist_id']].append(name)
     cur.execute("SELECT COUNT(*) AS c FROM blacklist_entries WHERE COALESCE(is_active, 1) = 1")
     total = cur.fetchone()["c"]
     conn.close()
@@ -13407,11 +13423,13 @@ def blacklist_entries_text(arg=""):
         "",
     ]
     for row in rows:
+        others = [name for name in alias_names.get(row['id'], []) if name != row['nickname']]
         lines += [
             f"#{int(row['id']):03d} {row['gender'] or '-'} / {row['nickname']} / {row['age'] or row['age_key']} / {row['region'] or '-'}",
             f"등록일: {str(row['created_at'] or '')[:10] or '기록 없음'}",
             *([f"네임코드: CODE-{linked[row['id']]['visitor_id']:04d}",
                f"현재 닉네임: {linked[row['id']]['current_name']}"] if row['id'] in linked else []),
+            *(["다른 닉네임: " + ', '.join(others)] if others else []),
             f"사유: {row['reason'] or '-'}",
             "",
         ]
