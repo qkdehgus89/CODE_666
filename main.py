@@ -2524,6 +2524,23 @@ def simplified_command_text(text):
     args = parts[1:]
     rest = " ".join(args).strip()
 
+    if command == "/블랙":
+        if not args or args[0] in ("목록", "전체"):
+            return "/블랙리스트"
+        subcommands = {
+            "검색": "/블랙리스트",
+            "조회": "/블랙리스트",
+            "추가": "/블랙추가",
+            "등록": "/블랙추가",
+            "삭제": "/블랙삭제",
+            "방": "/블랙리스트방",
+        }
+        if args[0] in subcommands:
+            mapped = subcommands[args[0]]
+            tail = " ".join(args[1:])
+            return f"{mapped} {tail}" if tail else mapped
+        return f"/블랙리스트 {rest}"
+
     convenient_aliases = {
         "/도움": "/명령어",
         "/전체도움": "/전체명령어",
@@ -2810,10 +2827,11 @@ def operator_commands_text():
 /주의유저
 /주의유저추가 닉네임 메모
 /주의유저삭제 번호
-/블랙리스트
-/블랙리스트 닉네임
-/블랙추가 성별 닉네임 년생 지역 사유
-/블랙삭제 번호
+/블랙 - 전체 목록
+/블랙 닉네임 또는 년생 - 검색
+/블랙 추가 성별 닉네임 년생 지역 사유
+/블랙 삭제 번호1 번호2 - 여러 건 삭제
+/블랙 방 - 현재 방을 알림방으로 설정
 
 ━━━━━━━━━━
 📖 족보
@@ -2901,10 +2919,11 @@ def all_commands_text():
 /주의유저
 /주의유저추가 닉네임 메모
 /주의유저삭제 번호
-/블랙리스트
-/블랙리스트 닉네임
-/블랙추가 성별 닉네임 년생 지역 사유
-/블랙삭제 번호
+/블랙 - 전체 목록
+/블랙 닉네임 또는 년생 - 검색
+/블랙 추가 성별 닉네임 년생 지역 사유
+/블랙 삭제 번호1 번호2 - 여러 건 삭제
+/블랙 방 - 현재 방을 알림방으로 설정
 
 📖 족보
 /족보입력
@@ -13128,9 +13147,9 @@ def blacklist_entries_text(arg=""):
             "",
         ]
     lines += [
-        "추가: /블랙추가 성별 닉네임 년생 지역 사유",
-        "검색: /블랙리스트 닉네임 또는 /블랙리스트 년생",
-        "삭제: /블랙삭제 번호1 번호2 ...",
+        "추가: /블랙 추가 성별 닉네임 년생 지역 사유",
+        "검색: /블랙 닉네임 또는 /블랙 년생",
+        "삭제: /블랙 삭제 번호1 번호2 ...",
     ]
     return "\n".join(lines)
 
@@ -13140,8 +13159,9 @@ def add_blacklist_entry(arg, added_by=""):
     parts = raw.split(maxsplit=4)
     if len(parts) < 5:
         return (
-            "사용법: /블랙추가 성별 닉네임 년생 지역 사유\n\n"
-            "예시: /블랙추가 남 로건,지옥 01 대구 과도한 집착"
+            "사용법: /블랙 추가 성별 닉네임 년생 지역 사유\n\n"
+            "예시: /블랙 추가 남 예시닉,다른닉 99 서울 운영규칙 위반\n"
+            "동일인의 다른 닉네임은 쉼표로 구분해 주세요."
         )
 
     gender, nickname_raw, age_raw, region, detail = parts
@@ -13202,10 +13222,10 @@ def delete_blacklist_entries(arg):
         if not token:
             continue
         if not token.isdigit():
-            return "사용법: /블랙삭제 번호1 번호2 ..."
+            return "사용법: /블랙 삭제 번호1 번호2 ...\n예시: /블랙 삭제 3 7 12"
         numbers.append(token)
     if not numbers:
-        return "사용법: /블랙삭제 번호1 번호2 ..."
+        return "사용법: /블랙 삭제 번호1 번호2 ...\n예시: /블랙 삭제 3 7 12"
 
     ordered_numbers = []
     seen = set()
