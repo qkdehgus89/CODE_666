@@ -3100,6 +3100,7 @@ def operator_commands_text():
     return """🔒 운영방 전용 명령어
 
 짧은 명령어
+/승률 닉네임 - 듀얼 전적·승률
 /유저목록 - 전체유저
 /검색 닉네임 - 유저검색
 /복구 번호 - 삭제복구
@@ -3199,6 +3200,7 @@ def all_commands_text():
 ━━━━━━━━━━
 🔒 운영방 명령어
 ━━━━━━━━━━
+/승률 닉네임 - 듀얼 전적·승률
 /유저목록 · /검색 닉네임 · /복구 번호
 /동기화 · /인원 · /개인마디 닉네임
 /코드메이트초기화
@@ -4585,6 +4587,48 @@ def roll_dice_for_duel_or_normal(source_id, user_id, user_name, neutral_meat_odd
         f"패자: {display_nickname(loser_name)}님\n\n"
         f"📸 사진공개 대상: {display_nickname(loser_name)}님"
     )
+
+
+def duel_win_rate_text(keyword):
+    if not str(keyword or '').strip():
+        return '사용법: /승률 닉네임'
+    user, error = resolve_active_user_by_nickname(keyword, purpose='조회 대상')
+    if error:
+        return error
+    uid = user['user_id']
+    totals = {'high': [0, 0], 'low': [0, 0], 'coin': [0, 0]}
+    conn = db()
+    try:
+        dice = conn.execute('''SELECT * FROM dice_duels WHERE status='completed'
+            AND (challenger_user_id=? OR target_user_id=?)''', (uid,uid)).fetchall()
+        for row in dice:
+            a, b = row['challenger_roll'], row['target_roll']
+            mode = row['duel_type'] or 'high'
+            if a is None or b is None or a == b or mode not in ('high', 'low'):
+                continue
+            challenger_won = a < b if mode == 'low' else a > b
+            won = challenger_won if row['challenger_user_id'] == uid else not challenger_won
+            totals[mode][0 if won else 1] += 1
+        coins = conn.execute('''SELECT * FROM coin_duels WHERE status='completed'
+            AND (challenger_user_id=? OR target_user_id=?)''', (uid,uid)).fetchall()
+        for row in coins:
+            if row['result_side'] not in ('앞면', '뒷면'):
+                continue
+            side = row['challenger_side'] if row['challenger_user_id'] == uid else row['target_side']
+            totals['coin'][0 if side == row['result_side'] else 1] += 1
+    finally:
+        conn.close()
+    wins = sum(result[0] for result in totals.values())
+    losses = sum(result[1] for result in totals.values())
+    lines = [f"🏆 {display_nickname(user['user_name'])}님 듀얼 전적", '',
+             f'전체: {wins + losses}전 {wins}승 {losses}패',
+             f'승률: {wins / (wins + losses) * 100:.1f}%' if wins + losses else '승률: 기록 없음', '']
+    for mode, label in (('high','하이듀얼'), ('low','로우듀얼'), ('coin','동전듀얼')):
+        won, lost = totals[mode]
+        rate = f'{won / (won + lost) * 100:.1f}%' if won + lost else '기록 없음'
+        lines.append(f'{label}: {won}승 {lost}패 · {rate}')
+    lines += ['', '저장된 전체 기간의 완료된 대결 기준입니다. 취소·거절·진행 중인 대결은 제외해요.']
+    return '\n'.join(lines)
 
 
 def coin_flip_text(user_name):
@@ -16640,6 +16684,17 @@ def handle(event):
     raw_text = event.message.text or ""
     text = simplified_command_text(raw_text.strip())
     neutral_meat_odds = raw_text == "/주사위 "
+
+    if text == '/승률' or text.startswith('/승률 '):
+        if not is_operator_room(source_id):
+            reply(event.reply_token, operator_only_warning())
+            return
+        try:
+            reply(event.reply_token, duel_win_rate_text(text.partition(' ')[2]))
+        except Exception as e:
+            log_error('DUEL_WIN_RATE_ERROR', e)
+            reply(event.reply_token, '전적을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.')
+        return
 
     if text == "/지역" or text.startswith("/지역 "):
         try:
