@@ -647,6 +647,31 @@ def compact_blacklist_numbers():
         conn.close()
 
 
+def update_manual_roster_20261201():
+    conn = db()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        key = 'manual_roster_20261201_v1'
+        if conn.execute('SELECT 1 FROM system_flags WHERE key=?', (key,)).fetchone():
+            conn.rollback()
+            return
+        with open(os.path.join(os.path.dirname(__file__), 'manual_roster_20261201.txt'), encoding='utf-8') as roster:
+            content = roster.read()
+        conn.execute('''CREATE TABLE IF NOT EXISTS genealogy_text_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT, archived_at TEXT)''')
+        conn.execute('INSERT INTO genealogy_text_history(content,archived_at) SELECT content,? FROM genealogy_text WHERE id=1', (now_str(),))
+        conn.execute('''INSERT INTO genealogy_text(id,content,updated_by,updated_at) VALUES(1,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET content=excluded.content,updated_by=excluded.updated_by,updated_at=excluded.updated_at''',
+                     (content,'requested_roster_update',now_str()))
+        conn.execute('INSERT INTO system_flags(key,value) VALUES(?,?)', (key,now_str()))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def track_visitor(user_id, user_name, source_id, kind="seen"):
     if not user_id:
         return
@@ -2323,6 +2348,7 @@ def init_db():
 init_db()
 init_visitor_db()
 compact_blacklist_numbers()
+update_manual_roster_20261201()
 
 
 # =========================
@@ -12931,7 +12957,7 @@ def normalize_genealogy_content(content):
         if not removed:
             break
 
-    lines = text_value.split("\n")
+    lines = [line.rstrip().rstrip('\\').rstrip() for line in text_value.split("\n")]
     return "\n".join(strip_coin_suffix(line) for line in lines).strip()
 
 
@@ -15190,7 +15216,8 @@ def code666_member_display_parts(row):
     profile_age = normalize_code666_birth_year(row_value(row, "profile_age"))
     profile_region = str(row_value(row, "profile_region") or "").strip()
     if profile_name or profile_age or profile_region:
-        return profile_name or display_nickname(row["user_name"]), profile_age or "-", profile_region or "-"
+        marker_name, marker_birth = code666_marker_name_parts(row['user_name'])
+        return profile_name or marker_name or display_nickname(row["user_name"]), (profile_age if profile_age not in ('', '-') else marker_birth) or "-", profile_region or "-"
 
     user_name = row["user_name"]
     raw_name = str(user_name or "").strip()
@@ -15379,6 +15406,7 @@ def code666_birth_sort_key(row):
 
 def region_city_name(value):
     value = str(value or '').strip()
+    value = re.sub(r'[^가-힣A-Za-z0-9\s()]', '', value)
     compact = re.sub(r'\s+', '', value)
     if compact in {'광주', '광주시', '전광', '전라광주', '전라도광주', '전광(전라도광주)'}:
         return '전광(전라도광주)'

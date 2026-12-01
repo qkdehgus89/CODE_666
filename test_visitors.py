@@ -29,6 +29,7 @@ class VisitorTests(unittest.TestCase):
         self.assertEqual(city('경기도 성남시 분당구'), '성남')
         self.assertEqual(city('광주'), '전광(전라도광주)')
         self.assertEqual(city('경기광주'), '경기광주')
+        self.assertEqual(city('철원💉'), '철원')
         result = ns['region_members_text']()
         self.assertEqual(result.count('One'), 1)
         self.assertEqual(result.count('Two'), 1)
