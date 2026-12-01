@@ -2202,14 +2202,18 @@ def public_asset_url(path):
     return base.rstrip("/") + "/" + str(path or "").lstrip("/")
 
 
-def invitation_role_matches(user_name):
+def invitation_role_matches(user_name, escalation=False):
     name = unicodedata.normalize("NFKC", str(user_name or "")).casefold()
-    return "admin" in name or "viewer" in name
+    roles = ("admin", "boss", "underboss") if escalation else ("viewer",)
+    return any(role in name for role in roles)
 
 
-def reply_invitation_mentions(event, source_id):
+def reply_invitation_mentions(event, source_id, escalation=False):
+    command = "/초대2" if escalation else "/초대"
+    role_label = "Admin·Boss·Underboss" if escalation else "Viewer"
+    followup = "" if escalation else "\n\n응답이 없으면 /초대2 로 운영진을 호출해 주세요."
     if getattr(event.source, "type", "") != "group":
-        reply(event.reply_token, "그룹방에서 /초대 를 입력해 주세요.")
+        reply(event.reply_token, f"그룹방에서 {command} 를 입력해 주세요.")
         return
     conn = db()
     try:
@@ -2218,7 +2222,7 @@ def reply_invitation_mentions(event, source_id):
             WHERE COALESCE(is_active, 1) = 1
               AND user_id LIKE 'U%'
         """).fetchall()
-        candidates = [row for row in candidates if invitation_role_matches(row["user_name"])]
+        candidates = [row for row in candidates if invitation_role_matches(row["user_name"], escalation)]
     finally:
         conn.close()
 
@@ -2229,13 +2233,13 @@ def reply_invitation_mentions(event, source_id):
         for row in candidates:
             try:
                 profile = api.get_group_member_profile(source_id, row["user_id"], _request_timeout=3)
-                if invitation_role_matches(profile.display_name):
+                if invitation_role_matches(profile.display_name, escalation):
                     targets.append(row["user_id"])
             except Exception as e:
                 if str(getattr(e, "status", "")) != "404":
                     log_error("INVITATION_MENTION_PROFILE_ERROR", e)
         if not targets:
-            reply(event.reply_token, "이 방에서 호출할 Admin·Viewer를 찾지 못했어요.")
+            reply(event.reply_token, f"이 방에서 호출할 {role_label}를 찾지 못했어요." + followup)
             return
         messages = []
         for offset in range(0, min(len(targets), 100), 20):
@@ -2246,7 +2250,7 @@ def reply_invitation_mentions(event, source_id):
             }
             messages.append(TextMessageV2.from_dict({
                 "type": "textV2",
-                "text": "📣 초대 확인 부탁드려요!\n" + " ".join("{" + key + "}" for key in substitution),
+                "text": "📣 초대 확인 부탁드려요!\n" + " ".join("{" + key + "}" for key in substitution) + followup,
                 "substitution": substitution,
             }))
         api.reply_message(ReplyMessageRequest(reply_token=event.reply_token, messages=messages))
@@ -16231,9 +16235,9 @@ def handle(event):
     text = simplified_command_text(raw_text.strip())
     neutral_meat_odds = raw_text == "/주사위 "
 
-    if text == "/초대":
+    if text in ("/초대", "/초대2"):
         try:
-            reply_invitation_mentions(event, source_id)
+            reply_invitation_mentions(event, source_id, escalation=text == "/초대2")
         except Exception as e:
             log_error("INVITATION_MENTION_ERROR", e)
             reply(event.reply_token, "멘션을 보내지 못했어요. 잠시 후 다시 시도해 주세요.")
