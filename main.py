@@ -15381,7 +15381,12 @@ def region_members_text(keyword=""):
     groups = code666_member_list_text(return_groups=True)
     regions = {}
     seen = set()
-    aliases = {'경광': '경기광주', '경기 광주': '경기광주', '전광': '전라광주', '전라 광주': '전라광주'}
+    aliases = {
+        '경광': '경기광주', '경기 광주': '경기광주',
+        '광주': '전광(전라도광주)', '전광': '전광(전라도광주)',
+        '전라광주': '전광(전라도광주)', '전라 광주': '전광(전라도광주)',
+        '전라도광주': '전광(전라도광주)',
+    }
     for group in ('male', 'female', 'nomicl', 'out', 'unknown'):
         for row in groups.get(group, []):
             name, birth, region = code666_member_display_parts(row)
