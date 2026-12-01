@@ -11,9 +11,14 @@ class VisitorTests(unittest.TestCase):
     def test_regions_use_roster_and_deduplicate(self):
         tree = ast.parse(pathlib.Path(__file__).with_name('main.py').read_text(encoding='utf-8'))
         function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'region_members_text')
-        first = {'user_id': 'U1', 'name': 'One', 'birth': '99', 'region': '경광'}
+        first = {'user_id': 'U1', 'name': 'One', 'birth': '99', 'region': '-'}
         second = {'user_id': 'U2', 'name': 'Two', 'birth': '98', 'region': '경기광주'}
         ns = {'re': re, 'code666_member_list_text': lambda **kwargs: {'male': [first, first], 'female': [second]},
+              'get_genealogy_content': lambda: '',
+              'parse_manual_genealogy_profiles': lambda content: [{'name': 'One', 'age': '99', 'region': '경광'}],
+              'clean_keyword': lambda value: value,
+              'normalize_code666_birth_year': lambda value: value,
+              'code666_is_blank_region': lambda value: value in ('', '-', None),
               'code666_member_display_parts': lambda r: (r['name'], r['birth'], r['region']),
               'row_value': lambda r, key: r.get(key), 'code666_birth_sort_key': lambda r: r['birth']}
         exec(compile(ast.Module(body=[function], type_ignores=[]), 'region', 'exec'), ns)

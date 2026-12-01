@@ -15381,6 +15381,12 @@ def region_members_text(keyword=""):
     groups = code666_member_list_text(return_groups=True)
     regions = {}
     seen = set()
+    manual_regions = {}
+    for profile in parse_manual_genealogy_profiles(get_genealogy_content()):
+        key = (clean_keyword(profile['name']), normalize_code666_birth_year(profile['age']))
+        region = str(profile.get('region') or '').strip()
+        if not code666_is_blank_region(region):
+            manual_regions.setdefault(key, set()).add(region)
     aliases = {
         '경광': '경기광주', '경기 광주': '경기광주',
         '광주': '전광(전라도광주)', '전광': '전광(전라도광주)',
@@ -15390,6 +15396,13 @@ def region_members_text(keyword=""):
     for group in ('male', 'female', 'nomicl', 'out', 'unknown'):
         for row in groups.get(group, []):
             name, birth, region = code666_member_display_parts(row)
+            manual = manual_regions.get((clean_keyword(name), normalize_code666_birth_year(birth)), set())
+            if len(manual) == 1:
+                region = next(iter(manual))
+            elif code666_is_blank_region(region) and row_value(row, 'form_text'):
+                parsed = parse_code666_join_form(row_value(row, 'form_text'))
+                if parsed:
+                    region = parsed.get('region') or region
             identity = row_value(row, 'user_id') or (name, birth)
             if identity in seen:
                 continue
@@ -15433,8 +15446,8 @@ def code666_member_list_text(return_groups=False):
         u.user_name AS user_name,
         COALESCE(gp.gender, u.gender, 'unknown') AS gender,
         COALESCE(gp.is_nomicl, u.is_nomicl, 0) AS is_nomicl,
-        gp.profile_age,
-        gp.profile_region,
+        COALESCE(NULLIF(NULLIF(TRIM(gp.profile_age), ''), '-'), u.profile_age) AS profile_age,
+        COALESCE(NULLIF(NULLIF(TRIM(gp.profile_region), ''), '-'), u.profile_region) AS profile_region,
         gp.profile_join_note,
         gp.profile_join_date,
         gp.profile_nickname,
