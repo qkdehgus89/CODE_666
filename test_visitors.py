@@ -48,6 +48,7 @@ class VisitorTests(unittest.TestCase):
                   'today': lambda: '2026-12-01', 'log_error': lambda *args: errors.append(args),
                   'ApiClient': Client, 'MessagingApi': lambda client: client, 'config': None,
                   'COUNT_SOURCE_ID': 'C1', 'check_line_member_profile': profile}
+            ns['sync_visitor_blacklist'] = lambda: None
             exec(compile(ast.Module(body=functions, type_ignores=[]), 'visitors', 'exec'), ns)
             ns['init_visitor_db']()
             ns['init_visitor_db']()

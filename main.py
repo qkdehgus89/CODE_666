@@ -565,6 +565,16 @@ def init_visitor_db():
             observed_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS visitor_history_user ON visitor_history(user_id, id);
+        CREATE TABLE IF NOT EXISTS blacklist_visitor_links (
+            blacklist_id INTEGER PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            linked_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS blacklist_visitor_aliases (
+            blacklist_id INTEGER NOT NULL,
+            normalized_name TEXT NOT NULL,
+            PRIMARY KEY(blacklist_id, normalized_name)
+        );
         """)
         flag = conn.execute("SELECT value FROM system_flags WHERE key = 'visitor_backfill_v1'").fetchone()
         if not flag:
@@ -627,8 +637,46 @@ def track_visitor(user_id, user_name, source_id, kind="seen"):
             conn.commit()
         finally:
             conn.close()
+        if not old or old['current_name'] != name or kind == 'join':
+            sync_visitor_blacklist()
     except Exception as e:
         log_error("VISITOR_TRACK_ERROR", e)
+
+
+def sync_visitor_blacklist():
+    conn = db()
+    try:
+        names = conn.execute('''
+            SELECT user_id,current_name AS user_name FROM visitor_identities
+            UNION SELECT user_id,user_name FROM visitor_history
+        ''').fetchall()
+        matches = {}
+        for row in names:
+            name, birth = code666_marker_name_parts(row['user_name'])
+            if name and birth:
+                matches.setdefault((blacklist_entry_name_key(name), birth), set()).add(row['user_id'])
+        entries = conn.execute('SELECT id,normalized_name,age_key FROM blacklist_entries WHERE COALESCE(is_active,1)=1').fetchall()
+        for entry in entries:
+            accounts = matches.get((entry['normalized_name'], entry['age_key']), set())
+            if len(accounts) == 1:
+                conn.execute('INSERT OR IGNORE INTO blacklist_visitor_links(blacklist_id,user_id,linked_at) VALUES(?,?,?)',
+                             (entry['id'],next(iter(accounts)),now_str()))
+        links = conn.execute('SELECT blacklist_id,user_id FROM blacklist_visitor_links').fetchall()
+        by_user = {}
+        for row in names:
+            by_user.setdefault(row['user_id'], []).append(row['user_name'])
+        for link in links:
+            for raw_name in by_user.get(link['user_id'], []):
+                name, _ = code666_marker_name_parts(raw_name)
+                keys = blacklist_match_keys(raw_name, name)
+                for key in keys:
+                    conn.execute('INSERT OR IGNORE INTO blacklist_visitor_aliases VALUES(?,?)', (link['blacklist_id'],key))
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        log_error('VISITOR_BLACKLIST_SYNC_ERROR', e)
+    finally:
+        conn.close()
 
 
 def visitor_lookup_text(keyword, history=False):
@@ -13234,6 +13282,7 @@ def blacklist_match_keys(*names):
 
 
 def find_blacklist_matches(profile_names, age):
+    sync_visitor_blacklist()
     age_key = normalize_code666_birth_year(age)
     if not age_key:
         return []
@@ -13249,11 +13298,13 @@ def find_blacklist_matches(profile_names, age):
         FROM blacklist_entries
         WHERE COALESCE(is_active, 1) = 1
           AND age_key = ?
-          AND normalized_name IN ({",".join("?" for _ in keys)})
+          AND (normalized_name IN ({",".join("?" for _ in keys)})
+               OR id IN (SELECT blacklist_id FROM blacklist_visitor_aliases
+                         WHERE normalized_name IN ({",".join("?" for _ in keys)})))
         ORDER BY nickname ASC
         LIMIT 5
         """,
-        [age_key, *sorted(keys)]
+        [age_key, *sorted(keys), *sorted(keys)]
     )
     rows = [dict(row) for row in cur.fetchall()]
     conn.close()
@@ -13300,6 +13351,7 @@ def blacklist_aliases(value):
 
 
 def blacklist_entries_text(arg=""):
+    sync_visitor_blacklist()
     raw = str(arg or "").strip()
     params = []
     where = "WHERE COALESCE(is_active, 1) = 1"
@@ -13309,8 +13361,9 @@ def blacklist_entries_text(arg=""):
         key = blacklist_entry_name_key(raw)
         year = normalize_code666_birth_year(raw)
         like = f"%{raw}%"
-        clauses = ["nickname LIKE ?", "region LIKE ?", "section LIKE ?", "reason LIKE ?"]
-        params.extend([like, like, like, like])
+        clauses = ["nickname LIKE ?", "region LIKE ?", "section LIKE ?", "reason LIKE ?",
+                   "id IN (SELECT l.blacklist_id FROM blacklist_visitor_links l JOIN visitor_identities v ON v.user_id=l.user_id WHERE instr(v.current_name, ?) > 0 OR EXISTS (SELECT 1 FROM visitor_history h WHERE h.user_id=v.user_id AND instr(h.user_name, ?) > 0))"]
+        params.extend([like, like, like, like, raw, raw])
         if key:
             clauses.append("normalized_name LIKE ?")
             params.append(f"%{key}%")
@@ -13330,6 +13383,10 @@ def blacklist_entries_text(arg=""):
     LIMIT 80
     """, params)
     rows = cur.fetchall()
+    linked = {row['blacklist_id']: dict(row) for row in cur.execute('''
+        SELECT l.blacklist_id,v.id AS visitor_id,v.current_name FROM blacklist_visitor_links l
+        JOIN visitor_identities v ON v.user_id=l.user_id
+    ''').fetchall()}
     cur.execute("SELECT COUNT(*) AS c FROM blacklist_entries WHERE COALESCE(is_active, 1) = 1")
     total = cur.fetchone()["c"]
     conn.close()
@@ -13353,6 +13410,8 @@ def blacklist_entries_text(arg=""):
         lines += [
             f"#{int(row['id']):03d} {row['gender'] or '-'} / {row['nickname']} / {row['age'] or row['age_key']} / {row['region'] or '-'}",
             f"등록일: {str(row['created_at'] or '')[:10] or '기록 없음'}",
+            *([f"네임코드: CODE-{linked[row['id']]['visitor_id']:04d}",
+               f"현재 닉네임: {linked[row['id']]['current_name']}"] if row['id'] in linked else []),
             f"사유: {row['reason'] or '-'}",
             "",
         ]
