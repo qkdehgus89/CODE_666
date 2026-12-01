@@ -615,6 +615,38 @@ def init_visitor_db():
         conn.close()
 
 
+def compact_blacklist_numbers():
+    conn = db()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        key = 'blacklist_compact_20261201_v1'
+        if conn.execute('SELECT 1 FROM system_flags WHERE key=?', (key,)).fetchone():
+            conn.rollback()
+            return
+        conn.execute('''CREATE TABLE IF NOT EXISTS blacklist_number_changes (
+            batch TEXT NOT NULL, old_id INTEGER NOT NULL, new_id INTEGER NOT NULL,
+            nickname TEXT, PRIMARY KEY(batch,old_id))''')
+        rows = conn.execute('''SELECT id,nickname FROM blacklist_entries
+            ORDER BY CASE WHEN COALESCE(is_active,1)=1 THEN 0 ELSE 1 END,id''').fetchall()
+        tables = (('blacklist_entries','id'), ('blacklist_visitor_links','blacklist_id'),
+                  ('blacklist_visitor_aliases','blacklist_id'))
+        for number, row in enumerate(rows, 1):
+            conn.execute('INSERT INTO blacklist_number_changes VALUES(?,?,?,?)',
+                         (key,row['id'],number,row['nickname']))
+            for table, column in tables:
+                conn.execute(f'UPDATE {table} SET {column}=? WHERE {column}=?', (-number,row['id']))
+        for table, column in tables:
+            conn.execute(f'UPDATE {table} SET {column}=-{column} WHERE {column}<0')
+        conn.execute("UPDATE sqlite_sequence SET seq=? WHERE name='blacklist_entries'", (len(rows),))
+        conn.execute('INSERT INTO system_flags(key,value) VALUES(?,?)', (key,now_str()))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def track_visitor(user_id, user_name, source_id, kind="seen"):
     if not user_id:
         return
@@ -2290,6 +2322,7 @@ def init_db():
 
 init_db()
 init_visitor_db()
+compact_blacklist_numbers()
 
 
 # =========================

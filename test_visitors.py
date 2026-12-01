@@ -7,6 +7,36 @@ from types import SimpleNamespace
 
 
 class VisitorTests(unittest.TestCase):
+    def test_blacklist_compaction_keeps_links(self):
+        tree = ast.parse(pathlib.Path(__file__).with_name('main.py').read_text(encoding='utf-8'))
+        function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'compact_blacklist_numbers')
+
+        class Connection(sqlite3.Connection):
+            def close(self):
+                pass
+
+        conn = sqlite3.connect(':memory:', factory=Connection)
+        conn.row_factory = sqlite3.Row
+        conn.executescript('''
+            CREATE TABLE system_flags(key TEXT PRIMARY KEY,value TEXT);
+            CREATE TABLE blacklist_entries(id INTEGER PRIMARY KEY AUTOINCREMENT,nickname TEXT,is_active INTEGER);
+            CREATE TABLE blacklist_visitor_links(blacklist_id INTEGER PRIMARY KEY,user_id TEXT);
+            CREATE TABLE blacklist_visitor_aliases(blacklist_id INTEGER,normalized_name TEXT,PRIMARY KEY(blacklist_id,normalized_name));
+            INSERT INTO blacklist_entries VALUES(2,'Deleted',0),(4,'First',1),(9,'Second',1);
+            INSERT INTO blacklist_visitor_links VALUES(9,'U9');
+            INSERT INTO blacklist_visitor_aliases VALUES(9,'Alias');
+        ''')
+        ns = {'db': lambda: conn, 'now_str': lambda: '2026-12-01'}
+        exec(compile(ast.Module(body=[function], type_ignores=[]), 'compact', 'exec'), ns)
+        ns['compact_blacklist_numbers']()
+        ns['compact_blacklist_numbers']()
+        self.assertEqual([tuple(r) for r in conn.execute('SELECT id,nickname FROM blacklist_entries WHERE is_active=1 ORDER BY id')],
+                         [(1, 'First'), (2, 'Second')])
+        self.assertEqual(conn.execute('SELECT blacklist_id FROM blacklist_visitor_links').fetchone()[0], 2)
+        self.assertEqual(conn.execute('SELECT blacklist_id FROM blacklist_visitor_aliases').fetchone()[0], 2)
+        self.assertEqual(conn.execute('SELECT COUNT(*) FROM blacklist_entries').fetchone()[0], 3)
+        sqlite3.Connection.close(conn)
+
     def test_backfill_history_and_daily_refresh(self):
         tree = ast.parse(pathlib.Path(__file__).with_name('main.py').read_text(encoding='utf-8'))
         functions = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in
