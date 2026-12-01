@@ -10,7 +10,7 @@ from types import SimpleNamespace
 class VisitorTests(unittest.TestCase):
     def test_regions_use_roster_and_deduplicate(self):
         tree = ast.parse(pathlib.Path(__file__).with_name('main.py').read_text(encoding='utf-8'))
-        function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'region_members_text')
+        functions = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in {'region_members_text', 'region_city_name'}]
         first = {'user_id': 'U1', 'name': 'One', 'birth': '99', 'region': '-'}
         second = {'user_id': 'U2', 'name': 'Two', 'birth': '98', 'region': '경기광주'}
         ns = {'re': re, 'code666_member_list_text': lambda **kwargs: {'male': [first, first], 'female': [second]},
@@ -21,7 +21,14 @@ class VisitorTests(unittest.TestCase):
               'code666_is_blank_region': lambda value: value in ('', '-', None),
               'code666_member_display_parts': lambda r: (r['name'], r['birth'], r['region']),
               'row_value': lambda r, key: r.get(key), 'code666_birth_sort_key': lambda r: r['birth']}
-        exec(compile(ast.Module(body=[function], type_ignores=[]), 'region', 'exec'), ns)
+        exec(compile(ast.Module(body=functions, type_ignores=[]), 'region', 'exec'), ns)
+        city = ns['region_city_name']
+        self.assertEqual(city('금천구'), '서울')
+        self.assertEqual(city('광진'), '서울')
+        self.assertEqual(city('수원시 영통구'), '수원')
+        self.assertEqual(city('경기도 성남시 분당구'), '성남')
+        self.assertEqual(city('광주'), '전광(전라도광주)')
+        self.assertEqual(city('경기광주'), '경기광주')
         result = ns['region_members_text']()
         self.assertEqual(result.count('One'), 1)
         self.assertEqual(result.count('Two'), 1)

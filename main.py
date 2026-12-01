@@ -15377,6 +15377,31 @@ def code666_birth_sort_key(row):
     return (sort_year, name)
 
 
+def region_city_name(value):
+    value = str(value or '').strip()
+    compact = re.sub(r'\s+', '', value)
+    if compact in {'광주', '광주시', '전광', '전라광주', '전라도광주', '전광(전라도광주)'}:
+        return '전광(전라도광주)'
+    if compact in {'경광', '경기광주', '경기광주시', '경기도광주', '경기도광주시'}:
+        return '경기광주'
+    for city in ('서울', '부산', '대구', '인천', '대전', '울산', '세종'):
+        if compact.startswith(city):
+            return city
+    seoul_districts = {
+        '종로', '용산', '성동', '광진', '동대문', '중랑', '성북', '강북', '도봉',
+        '노원', '은평', '서대문', '마포', '양천', '구로', '금천', '영등포', '동작',
+        '관악', '서초', '강남', '송파', '강동',
+    }
+    district = compact[:-1] if compact.endswith('구') else compact
+    if district in seoul_districts:
+        return '서울'
+    compact = re.sub(r'^(?:경기도?|강원특별자치도|강원도|충청북도|충청남도|충북|충남|전북특별자치도|전라북도|전라남도|전북|전남|경상북도|경상남도|경북|경남)', '', compact)
+    match = re.match(r'([가-힣]+?)(?:특례시|시|군)', compact)
+    if match:
+        return match[1]
+    return compact or value
+
+
 def region_members_text(keyword=""):
     groups = code666_member_list_text(return_groups=True)
     regions = {}
@@ -15410,11 +15435,14 @@ def region_members_text(keyword=""):
             region = str(region or '').strip()
             region = re.split(r'\s*(?:•|//|\(|초대|동반)', region, maxsplit=1)[0].strip()
             region = aliases.get(region, region)
+            region = region_city_name(region)
             if region in ('', '-', '모름', '미입력'):
                 region = '지역 미확인'
             regions.setdefault(region, []).append((row, name, birth))
     keyword = str(keyword or '').strip()
     keyword = aliases.get(keyword, keyword)
+    if keyword:
+        keyword = region_city_name(keyword)
     selected = {region: members for region, members in regions.items()
                 if not keyword or keyword.replace(' ', '') in region.replace(' ', '')}
     if not selected:
