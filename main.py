@@ -13160,18 +13160,24 @@ def blacklist_entries_text(arg=""):
     if not rows:
         return "🚨 블랙리스트 항목이 없습니다."
 
-    lines = [title, f"전체 활성 항목: {total}개", ""]
+    lines = [
+        "📋 블랙리스트 명령어",
+        "/블랙 - 전체 목록",
+        "/블랙 닉네임 또는 년생 - 검색",
+        "/블랙 추가 성별 닉네임 년생 지역 사유",
+        "/블랙 삭제 번호1 번호2 ...",
+        "/블랙 방 - 알림방 설정",
+        "",
+        title,
+        f"전체 활성 항목: {total}개",
+        "",
+    ]
     for row in rows:
         lines += [
             f"#{row['id']} {row['gender'] or '-'} / {row['nickname']} / {row['age'] or row['age_key']} / {row['region'] or '-'}",
             f"사유: {row['reason'] or '-'}",
             "",
         ]
-    lines += [
-        "추가: /블랙 추가 성별 닉네임 년생 지역 사유",
-        "검색: /블랙 닉네임 또는 /블랙 년생",
-        "삭제: /블랙 삭제 번호1 번호2 ...",
-    ]
     return "\n".join(lines)
 
 
