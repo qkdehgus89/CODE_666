@@ -3074,6 +3074,7 @@ def beginner_guide_text():
 /포춘 · /쿠키 - 포춘쿠키·코드쿠키
 /메뉴 · /메이트 - 메뉴추천·코드메이트
 /도움 - 이 목록 확인
+/멘션 - 내가 언급된 횟수·나를 언급한 TOP 3
 
 기존 명령어
 /출석
@@ -3186,6 +3187,7 @@ def all_commands_text():
 👥 일반 명령어
 ━━━━━━━━━━
 /명령어 또는 /도움 - 사용법과 짧은 별칭
+/멘션 - 내가 언급된 횟수·나를 언급한 TOP 3
 /초대, /ㅊㄷ - Viewer 호출 (초대 확인)
 /초대2 - Admin·Boss·Underboss 호출
 /하이듀얼 닉네임 (= /하이 닉네임)
@@ -10021,6 +10023,40 @@ def process_mentions(date_str, source_id, sender_user_id, sender_user_name, text
         return 0
 
 
+def my_mentions_text(user_id, date_str, source_id):
+    if not user_id:
+        return '사용자 정보를 확인하지 못했어요.'
+    room = COUNT_SOURCE_ID or source_id
+    conn = db()
+    try:
+        lines = ['💬 나를 언급한 기록', '']
+        for daily, label in ((True, '오늘'), (False, '누적')):
+            params = [user_id, room]
+            where = 'm.target_user_id=? AND m.source_id=? AND m.sender_user_id != m.target_user_id'
+            if daily:
+                where += ' AND m.date=?'
+                params.append(date_str)
+            rows = conn.execute(f'''
+                SELECT m.sender_user_id,u.user_name,COUNT(*) AS mentions
+                FROM mention_logs m JOIN users u ON u.user_id=m.sender_user_id
+                WHERE {where} AND COALESCE(u.is_active,1)=1
+                  AND NOT EXISTS(SELECT 1 FROM deleted_users d WHERE d.original_user_id=u.user_id)
+                GROUP BY m.sender_user_id,u.user_name
+                ORDER BY mentions DESC,u.user_name ASC,m.sender_user_id ASC
+            ''', params).fetchall()
+            total = sum(row['mentions'] for row in rows)
+            lines += [f'{label}: {total}회', f'{label} 나를 많이 언급한 TOP 3']
+            if not rows:
+                lines.append('아직 기록이 없어요.')
+            for index, row in enumerate(rows[:3], 1):
+                lines.append(f"{index}. {display_nickname(row['user_name'])} · {row['mentions']}회")
+            lines.append('')
+        lines.append('공개방의 저장된 닉네임 언급 기준 · 자기 언급·명령어·비활성/삭제유저 제외')
+        return '\n'.join(lines)
+    finally:
+        conn.close()
+
+
 def mention_period_filter(period, date_str):
     if period == "weekly":
         week_start, week_end = event_week_key()
@@ -16688,6 +16724,14 @@ def handle(event):
     raw_text = event.message.text or ""
     text = simplified_command_text(raw_text.strip())
     neutral_meat_odds = raw_text == "/주사위 "
+
+    if text == '/멘션':
+        try:
+            reply(event.reply_token, my_mentions_text(user_id, date_str, source_id))
+        except Exception as e:
+            log_error('MY_MENTIONS_ERROR', e)
+            reply(event.reply_token, '멘션 기록을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.')
+        return
 
     if text == '/승률' or text.startswith('/승률 '):
         if not is_operator_room(source_id):

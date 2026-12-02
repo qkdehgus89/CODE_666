@@ -8,6 +8,36 @@ from types import SimpleNamespace
 
 
 class VisitorTests(unittest.TestCase):
+    def test_received_mentions_filter_room_self_and_inactive(self):
+        tree = ast.parse(pathlib.Path(__file__).with_name('main.py').read_text(encoding='utf-8'))
+        function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'my_mentions_text')
+
+        class Connection(sqlite3.Connection):
+            def close(self):
+                pass
+
+        conn = sqlite3.connect(':memory:', factory=Connection)
+        conn.row_factory = sqlite3.Row
+        conn.executescript('''
+            CREATE TABLE users(user_id TEXT,user_name TEXT,is_active INTEGER);
+            CREATE TABLE deleted_users(original_user_id TEXT);
+            CREATE TABLE mention_logs(target_user_id TEXT,sender_user_id TEXT,source_id TEXT,date TEXT);
+            INSERT INTO users VALUES('A','Me',1),('B','Friend',1),('C','Inactive',0),('D','Deleted',1);
+            INSERT INTO deleted_users VALUES('D');
+            INSERT INTO mention_logs VALUES('A','B','C1','2026-12-02'),('A','B','C1','2026-12-01'),
+            ('A','A','C1','2026-12-02'),('A','C','C1','2026-12-02'),('A','D','C1','2026-12-02'),
+            ('A','B','C2','2026-12-02');
+        ''')
+        ns = {'db': lambda: conn, 'COUNT_SOURCE_ID': 'C1', 'display_nickname': lambda value: value}
+        exec(compile(ast.Module(body=[function], type_ignores=[]), 'mentions', 'exec'), ns)
+        result = ns['my_mentions_text']('A', '2026-12-02', 'DM')
+        self.assertIn('오늘: 1회', result)
+        self.assertIn('누적: 2회', result)
+        self.assertIn('Friend', result)
+        self.assertNotIn('Inactive', result)
+        self.assertNotIn('Deleted', result)
+        sqlite3.Connection.close(conn)
+
     def test_win_rates_count_only_completed_games(self):
         tree = ast.parse(pathlib.Path(__file__).with_name('main.py').read_text(encoding='utf-8'))
         function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'duel_win_rate_text')
