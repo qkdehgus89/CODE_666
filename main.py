@@ -2870,6 +2870,7 @@ def simplified_command_text(text):
         return f"{mapped} {rest}" if rest else mapped
 
     exact_aliases = {
+        "/ㅊㄷ": "/초대",
         "/ㅁㅅ": "/미션",
         "/받기": "/수령",
         "/보상": "/수령",
@@ -3092,7 +3093,8 @@ def beginner_guide_text():
 
 간단 자동답변
 /ㅁㄴ, ㅁㄴ - 매너봉
-/ㅊㄷ - 초대자 있을 때
+/초대, /ㅊㄷ - Viewer 호출 (초대 확인)
+/초대2 - 응답이 없을 때 Admin·Boss·Underboss 호출
 ㄷㅌ, /ㄷㅌ - 담타 시작할 때
 /ㅂㅇ - 누군가 나갔을 때"""
 
@@ -3184,6 +3186,8 @@ def all_commands_text():
 👥 일반 명령어
 ━━━━━━━━━━
 /명령어 또는 /도움 - 사용법과 짧은 별칭
+/초대, /ㅊㄷ - Viewer 호출 (초대 확인)
+/초대2 - Admin·Boss·Underboss 호출
 /하이듀얼 닉네임 (= /하이 닉네임)
 /로우듀얼 닉네임 (= /로우 닉네임)
 /수락 · /거절 · /듀얼취소 (= /취소)
