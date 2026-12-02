@@ -16773,6 +16773,12 @@ def handle(event):
     text = simplified_command_text(raw_text.strip())
     neutral_meat_odds = raw_text == "/주사위 "
 
+    if (text and text.split(maxsplit=1)[0] in ('/마디수', '/전체마디수', '/특정마디수')
+            and getattr(event.source, 'type', '') in ('group', 'room')
+            and not is_operator_room(source_id)):
+        reply(event.reply_token, '💬 내 마디수가 궁금하다면 봇 1:1 채팅에서 /마디수 를 입력해 주세요.\n최근 7일간의 내 기록을 확인할 수 있어요.')
+        return
+
     if text == '/마디수' and getattr(event.source, 'type', '') == 'user':
         try:
             reply(event.reply_token, my_weekly_madi_text(user_id, date_str))
