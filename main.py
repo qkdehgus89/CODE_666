@@ -3103,7 +3103,7 @@ def operator_commands_text():
     return """🔒 운영방 전용 명령어
 
 짧은 명령어
-/승률 닉네임 - 듀얼 전적·승률
+/승률 닉네임 - 운영방·봇 1:1 / Admin·Underboss·Boss 전용
 /유저목록 - 전체유저
 /검색 닉네임 - 유저검색
 /복구 번호 - 삭제복구
@@ -3206,7 +3206,7 @@ def all_commands_text():
 ━━━━━━━━━━
 🔒 운영방 명령어
 ━━━━━━━━━━
-/승률 닉네임 - 듀얼 전적·승률
+/승률 닉네임 - 운영방·봇 1:1 / Admin·Underboss·Boss 전용
 /유저목록 · /검색 닉네임 · /복구 번호
 /동기화 · /인원 · /개인마디 닉네임
 /코드메이트초기화
@@ -4593,6 +4593,23 @@ def roll_dice_for_duel_or_normal(source_id, user_id, user_name, neutral_meat_odd
         f"패자: {display_nickname(loser_name)}님\n\n"
         f"📸 사진공개 대상: {display_nickname(loser_name)}님"
     )
+
+
+def can_view_duel_win_rate(user_id):
+    if not user_id:
+        return False
+    try:
+        with ApiClient(config) as client:
+            api = MessagingApi(client)
+            if COUNT_SOURCE_ID:
+                profile = check_line_member_profile(api, COUNT_SOURCE_ID, user_id)
+            else:
+                profile = api.get_profile(user_id, _request_timeout=3)
+        name = unicodedata.normalize('NFKC', profile.display_name or '').casefold()
+        return bool(re.search(r'(?<![a-z])(admin|underboss|boss)(?![a-z])', name))
+    except Exception as e:
+        log_error('WIN_RATE_PERMISSION_ERROR', e)
+        return False
 
 
 def duel_win_rate_text(keyword):
@@ -16742,8 +16759,11 @@ def handle(event):
         return
 
     if text == '/승률' or text.startswith('/승률 '):
-        if not is_operator_room(source_id):
-            reply(event.reply_token, operator_only_warning())
+        if not is_operator_room(source_id) and getattr(event.source, 'type', '') != 'user':
+            reply(event.reply_token, '운영방 또는 봇 1:1 채팅에서 사용해 주세요.')
+            return
+        if not can_view_duel_win_rate(user_id):
+            reply(event.reply_token, '승률 조회는 Admin·Underboss·Boss만 사용할 수 있어요.')
             return
         try:
             reply(event.reply_token, duel_win_rate_text(text.partition(' ')[2]))
