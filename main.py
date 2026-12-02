@@ -10029,28 +10029,33 @@ def my_mentions_text(user_id, date_str, source_id):
     room = COUNT_SOURCE_ID or source_id
     conn = db()
     try:
-        lines = ['💬 나를 언급한 기록', '']
-        for daily, label in ((True, '오늘'), (False, '누적')):
-            params = [user_id, room]
-            where = 'm.target_user_id=? AND m.source_id=? AND m.sender_user_id != m.target_user_id'
-            if daily:
-                where += ' AND m.date=?'
-                params.append(date_str)
-            rows = conn.execute(f'''
-                SELECT m.sender_user_id,u.user_name,COUNT(*) AS mentions
-                FROM mention_logs m JOIN users u ON u.user_id=m.sender_user_id
-                WHERE {where} AND COALESCE(u.is_active,1)=1
-                  AND NOT EXISTS(SELECT 1 FROM deleted_users d WHERE d.original_user_id=u.user_id)
-                GROUP BY m.sender_user_id,u.user_name
-                ORDER BY mentions DESC,u.user_name ASC,m.sender_user_id ASC
-            ''', params).fetchall()
-            total = sum(row['mentions'] for row in rows)
-            lines += [f'{label}: {total}회', f'{label} 나를 많이 언급한 TOP 3']
-            if not rows:
-                lines.append('아직 기록이 없어요.')
-            for index, row in enumerate(rows[:3], 1):
-                lines.append(f"{index}. {display_nickname(row['user_name'])} · {row['mentions']}회")
-            lines.append('')
+        lines = []
+        for own_column, other_column, heading, ranking in (
+            ('target_user_id', 'sender_user_id', '💬 나를 언급한 기록', '나를 많이 언급한'),
+            ('sender_user_id', 'target_user_id', '💬 내가 언급한 기록', '내가 많이 언급한'),
+        ):
+            lines += [heading, '']
+            for daily, label in ((True, '오늘'), (False, '누적')):
+                params = [user_id, room]
+                where = f'm.{own_column}=? AND m.source_id=? AND m.sender_user_id != m.target_user_id'
+                if daily:
+                    where += ' AND m.date=?'
+                    params.append(date_str)
+                rows = conn.execute(f'''
+                    SELECT m.{other_column},u.user_name,COUNT(*) AS mentions
+                    FROM mention_logs m JOIN users u ON u.user_id=m.{other_column}
+                    WHERE {where} AND COALESCE(u.is_active,1)=1
+                      AND NOT EXISTS(SELECT 1 FROM deleted_users d WHERE d.original_user_id=u.user_id)
+                    GROUP BY m.{other_column},u.user_name
+                    ORDER BY mentions DESC,u.user_name ASC,m.{other_column} ASC
+                ''', params).fetchall()
+                total = sum(row['mentions'] for row in rows)
+                lines += [f'{label}: {total}회', f'{label} {ranking} TOP 3']
+                if not rows:
+                    lines.append('아직 기록이 없어요.')
+                for index, row in enumerate(rows[:3], 1):
+                    lines.append(f"{index}. {display_nickname(row['user_name'])} · {row['mentions']}회")
+                lines.append('')
         lines.append('공개방의 저장된 닉네임 언급 기준 · 자기 언급·명령어·비활성/삭제유저 제외')
         return '\n'.join(lines)
     finally:

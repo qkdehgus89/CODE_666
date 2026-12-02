@@ -27,6 +27,8 @@ class VisitorTests(unittest.TestCase):
             INSERT INTO mention_logs VALUES('A','B','C1','2026-12-02'),('A','B','C1','2026-12-01'),
             ('A','A','C1','2026-12-02'),('A','C','C1','2026-12-02'),('A','D','C1','2026-12-02'),
             ('A','B','C2','2026-12-02');
+            INSERT INTO mention_logs VALUES('B','A','C1','2026-12-02'),('B','A','C1','2026-12-02'),
+            ('B','A','C1','2026-12-01'),('C','A','C1','2026-12-02'),('D','A','C1','2026-12-02');
         ''')
         ns = {'db': lambda: conn, 'COUNT_SOURCE_ID': 'C1', 'display_nickname': lambda value: value}
         exec(compile(ast.Module(body=[function], type_ignores=[]), 'mentions', 'exec'), ns)
@@ -36,6 +38,10 @@ class VisitorTests(unittest.TestCase):
         self.assertIn('Friend', result)
         self.assertNotIn('Inactive', result)
         self.assertNotIn('Deleted', result)
+        sent = result.split('💬 내가 언급한 기록')[1]
+        self.assertIn('오늘: 2회', sent)
+        self.assertIn('누적: 3회', sent)
+        self.assertIn('Friend', sent)
         sqlite3.Connection.close(conn)
 
     def test_win_rates_count_only_completed_games(self):
