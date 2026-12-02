@@ -5,9 +5,34 @@ import sqlite3
 import tempfile
 import unittest
 from types import SimpleNamespace
+from datetime import datetime, timedelta
 
 
 class VisitorTests(unittest.TestCase):
+    def test_personal_week_counts_include_zero_days(self):
+        tree = ast.parse(pathlib.Path(__file__).with_name('main.py').read_text(encoding='utf-8'))
+        function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'my_weekly_madi_text')
+
+        class Connection(sqlite3.Connection):
+            def close(self):
+                pass
+
+        conn = sqlite3.connect(':memory:', factory=Connection)
+        conn.row_factory = sqlite3.Row
+        conn.executescript('''
+            CREATE TABLE counts(user_id TEXT,source_id TEXT,date TEXT,count INTEGER);
+            INSERT INTO counts VALUES('A','C1','2026-11-26',10),('A','C1','2026-12-02',20),
+            ('A','C1','2026-11-25',999),('B','C1','2026-12-02',999),('A','C2','2026-12-02',999);
+        ''')
+        ns = {'db': lambda: conn, 'COUNT_SOURCE_ID': 'C1', 'datetime': datetime, 'timedelta': timedelta}
+        exec(compile(ast.Module(body=[function], type_ignores=[]), 'madi', 'exec'), ns)
+        result = ns['my_weekly_madi_text']('A', '2026-12-02')
+        self.assertIn('총 30마디', result)
+        self.assertIn('11-27 · 0마디', result)
+        self.assertIn('12-02 · 20마디', result)
+        self.assertNotIn('999', result)
+        sqlite3.Connection.close(conn)
+
     def test_received_mentions_filter_room_self_and_inactive(self):
         tree = ast.parse(pathlib.Path(__file__).with_name('main.py').read_text(encoding='utf-8'))
         function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'my_mentions_text')

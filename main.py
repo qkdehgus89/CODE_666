@@ -3075,6 +3075,7 @@ def beginner_guide_text():
 /메뉴 · /메이트 - 메뉴추천·코드메이트
 /도움 - 이 목록 확인
 /멘션 - 봇 1:1에서 내 언급 횟수·TOP 3 확인
+/마디수 - 봇 1:1에서 내 최근 7일 마디수 확인
 
 기존 명령어
 /출석
@@ -3188,6 +3189,7 @@ def all_commands_text():
 ━━━━━━━━━━
 /명령어 또는 /도움 - 사용법과 짧은 별칭
 /멘션 - 봇 1:1에서 내 언급 횟수·TOP 3 확인
+/마디수 - 봇 1:1에서 내 최근 7일 마디수 확인
 /초대, /ㅊㄷ - Viewer 호출 (초대 확인)
 /초대2 - Admin·Boss·Underboss 호출
 /하이듀얼 닉네임 (= /하이 닉네임)
@@ -6774,6 +6776,30 @@ def warning_text_for_staff(date_str, source_id):
         "단, 해당 날짜 /출석 완료 유저는 제외했습니다.",
     ]
     return "\n".join(lines)
+
+
+def my_weekly_madi_text(user_id, date_str):
+    if not user_id:
+        return '사용자 정보를 확인하지 못했어요.'
+    if not COUNT_SOURCE_ID:
+        return '공개방이 설정되지 않아 마디수를 조회할 수 없어요.'
+    end = datetime.strptime(date_str, '%Y-%m-%d').date()
+    days = [(end - timedelta(days=offset)).isoformat() for offset in range(6, -1, -1)]
+    conn = db()
+    try:
+        rows = conn.execute('''SELECT date,SUM(count) AS total FROM counts
+            WHERE user_id=? AND source_id=? AND date BETWEEN ? AND ?
+            GROUP BY date''', (user_id,COUNT_SOURCE_ID,days[0],days[-1])).fetchall()
+    finally:
+        conn.close()
+    counts = {row['date']: int(row['total'] or 0) for row in rows}
+    total = sum(counts.values())
+    lines = ['💬 나의 최근 일주일 마디수', f'{days[0]} ~ {days[-1]}', '']
+    for day in days:
+        suffix = ' (오늘·집계 중)' if day == date_str else ''
+        lines.append(f'{day[5:]} · {counts.get(day, 0)}마디{suffix}')
+    lines += ['', f'총 {total}마디', f'하루 평균 {total / 7:.1f}마디', '공개방 기록 기준입니다.']
+    return '\n'.join(lines)
 
 
 def madi_history_text(date_str, source_id):
@@ -16746,6 +16772,14 @@ def handle(event):
     raw_text = event.message.text or ""
     text = simplified_command_text(raw_text.strip())
     neutral_meat_odds = raw_text == "/주사위 "
+
+    if text == '/마디수' and getattr(event.source, 'type', '') == 'user':
+        try:
+            reply(event.reply_token, my_weekly_madi_text(user_id, date_str))
+        except Exception as e:
+            log_error('MY_WEEKLY_MADI_ERROR', e)
+            reply(event.reply_token, '마디수를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.')
+        return
 
     if text == '/멘션':
         if getattr(event.source, 'type', '') != 'user':
