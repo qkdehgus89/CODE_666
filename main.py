@@ -3074,7 +3074,7 @@ def beginner_guide_text():
 /포춘 · /쿠키 - 포춘쿠키·코드쿠키
 /메뉴 · /메이트 - 메뉴추천·코드메이트
 /도움 - 이 목록 확인
-/멘션 - 내가 언급된 횟수·나를 언급한 TOP 3
+/멘션 - 봇 1:1에서 내 언급 횟수·TOP 3 확인
 
 기존 명령어
 /출석
@@ -3187,7 +3187,7 @@ def all_commands_text():
 👥 일반 명령어
 ━━━━━━━━━━
 /명령어 또는 /도움 - 사용법과 짧은 별칭
-/멘션 - 내가 언급된 횟수·나를 언급한 TOP 3
+/멘션 - 봇 1:1에서 내 언급 횟수·TOP 3 확인
 /초대, /ㅊㄷ - Viewer 호출 (초대 확인)
 /초대2 - Admin·Boss·Underboss 호출
 /하이듀얼 닉네임 (= /하이 닉네임)
@@ -16726,6 +16726,9 @@ def handle(event):
     neutral_meat_odds = raw_text == "/주사위 "
 
     if text == '/멘션':
+        if getattr(event.source, 'type', '') != 'user':
+            reply(event.reply_token, '봇 1:1 채팅에서 /멘션 을 입력해 주세요.')
+            return
         try:
             reply(event.reply_token, my_mentions_text(user_id, date_str, source_id))
         except Exception as e:
